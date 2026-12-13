@@ -60,6 +60,16 @@ jobs:
           open(f'{res}/values/ic_launcher_background.xml', 'w').write('<?xml version="1.0" encoding="utf-8"?>\n<resources><color name="ic_launcher_background">#0F2347</color></resources>\n')
           PY
           sed -i 's#</manifest>#<uses-permission android:name="android.permission.CAMERA" /><uses-feature android:name="android.hardware.camera" android:required="false" /></manifest>#' android/app/src/main/AndroidManifest.xml
+      - name: Pin work-runtime (newer one needs Android 35)
+        run: |
+          cat >> android/app/build.gradle <<'EOF'
+
+          configurations.all {
+              resolutionStrategy {
+                  force 'androidx.work:work-runtime:2.9.1'
+              }
+          }
+          EOF
       - name: Sync
         run: npx cap sync android
       - name: Use fixed signing key (so every APK can update the last one)
