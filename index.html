@@ -1026,6 +1026,7 @@
         <button type="button" class="ib" id="drRestoreBtn" title="Restore" aria-label="Restore values"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v5h5"/></svg></button>
         <button type="button" class="ib" id="drGalleryBtn" title="Gallery" aria-label="Saved screenshots"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 9"/></svg></button>
       </div>
+      <button class="ib" id="updHistBtn" type="button" title="Live updates" aria-label="Live updates"><svg viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg><i class="uhdot" id="updHistDot" hidden></i></button>
       <button class="ib" id="settingsBtn" type="button" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
     </div>
   </div>
@@ -9710,5 +9711,149 @@ window.aiShip = {
   load();
 })();
 </script>
-</body>
+
+<!-- ===== Live updates: last 5 releases, download there ===== -->
+<style>
+  #updHistBtn{ position:relative; }
+  #updHistBtn .uhdot{ position:absolute; top:4px; right:4px; width:10px; height:10px; border-radius:50%; background:var(--good); border:2px solid var(--bg); }
+  #updHistBtn .uhdot[hidden]{ display:none; }
+  .uh-row{ background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:9px 10px; margin-bottom:7px; }
+  .uh-top{ display:flex; align-items:center; gap:8px; }
+  .uh-ver{ font-family:var(--mono); font-weight:800; font-size:0.9rem; }
+  .uh-tag{ font-size:0.62rem; font-weight:800; letter-spacing:.04em; padding:2px 6px; border-radius:6px; background:var(--panel-raised); color:var(--text-dim); border:1px solid var(--line); }
+  .uh-tag.new{ background:var(--good); color:#06210f; border-color:var(--good); }
+  .uh-tag.cur{ color:var(--accent); border-color:var(--accent); }
+  .uh-date{ margin-left:auto; font-size:0.7rem; color:var(--text-dim); }
+  .uh-note{ white-space:pre-wrap; margin:6px 0 0; font-size:0.74rem; color:var(--text-dim); line-height:1.4; overflow-wrap:anywhere; }
+  .uh-act{ display:flex; align-items:center; gap:8px; margin-top:8px; }
+  .uh-act .btn{ flex:none; padding:7px 14px; font-size:0.76rem; }
+  .uh-sz{ font-size:0.7rem; color:var(--text-dim); }
+  .uh-bar{ height:6px; border-radius:4px; background:var(--panel-raised); border:1px solid var(--line); overflow:hidden; margin-top:8px; }
+  .uh-bar > div{ height:100%; width:0; background:var(--good); transition:width .2s; }
+  .uh-bar[hidden]{ display:none; }
+</style>
+<dialog id="updHistDlg" aria-label="Live updates"><div class="dbox">
+  <div class="dh"><h2>Latest update</h2><button type="button" class="btn secondary" id="updHistX" style="flex:none;padding:6px 12px;">Close</button></div>
+  <div class="bk-note" id="updHistInfo">What is new in this app, when there is an update to tell you about.</div>
+  <div id="updHistList"></div>
+  <div class="dmsg" id="updHistMsg" role="status"></div>
+  <div class="btns"><button type="button" class="btn secondary" id="updHistRef">Refresh</button></div>
+</div></dialog>
+<script>
+(function(){
+  var btn=document.getElementById('updHistBtn'),dlg=document.getElementById('updHistDlg'),dot=document.getElementById('updHistDot');
+  if(!btn||!dlg)return;
+  var listEl=document.getElementById('updHistList'),msg=document.getElementById('updHistMsg'),cache=null,busy=false;
+  function esc(t){return String(t==null?'':t).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+  function clean(v){return String(v||'').replace(/^v/i,'').trim()}
+  function vcmp(a,b){a=clean(a).split('.');b=clean(b).split('.');for(var i=0;i<Math.max(a.length,b.length);i++){var x=parseInt(a[i],10)||0,y=parseInt(b[i],10)||0;if(x!==y)return x>y?1:-1}return 0}
+  function cur(){return clean((window.APP_CONFIG||{}).version)}
+  function repo(){var u=(document.getElementById('updUrl')||{}).value||'',m=/github\.com\/([^\/\s]+\/[^\/\s]+)\//.exec(u);if(!m)m=/github\.com\/([^\/\s]+\/[^\/\s]+)\//.exec((window.APP_CONFIG||{}).updateUrl||'');return m?m[1]:''}
+  function mb(n){return n>1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round((n||0)/1024))+' KB'}
+  function say(t,bad){msg.textContent=t||'';msg.style.color=bad?'var(--warn)':''}
+  function load(force){var r=repo();
+    if(!r)return Promise.reject(new Error('The update link is not set. Add it in Settings > App updates > Update link.'));
+    if(cache&&!force&&cache.r===r&&Date.now()-cache.at<300000)return Promise.resolve(cache.list);
+    return fetch('https://raw.githubusercontent.com/'+r+'/HEAD/aibox-notice.json?t='+(Date.now()/60000|0),{cache:'no-store'}).then(function(x){return x.ok?x.json():null}).catch(function(){return null}).then(function(j){
+      var an=j&&j.announce;if(!an||!an.version||vcmp(an.version,cur()||'0')<=0){cache={r:r,at:Date.now(),list:[]};return []}
+      return fetch('https://api.github.com/repos/'+r+'/releases/latest',{headers:{'Accept':'application/vnd.github+json'}}).then(function(x){
+        if(!x.ok)throw new Error(x.status===403?'GitHub is busy. Try again in a few minutes.':'Could not load the update.');return x.json()}).then(function(rel){
+        var l=(rel&&rel.tag_name&&!rel.draft)?[rel]:[];if(l.length)rel._ann=an;cache={r:r,at:Date.now(),list:l};return l})})}
+  function apk(rel){var a=(rel.assets||[]),f=a.filter(function(x){return /\.apk$/i.test(x.name)})[0];return f||a[0]||null}
+  function render(l){
+    if(!l.length){listEl.innerHTML='<div class="bk-note">You are up to date. There is nothing new to announce right now.</div>';return}
+    var c=cur();
+    listEl.innerHTML=l.map(function(rel,i){var v=clean(rel.tag_name||rel.name),a=apk(rel),n=String((rel._ann&&rel._ann.msg)||'').replace(/\r/g,'').trim().slice(0,600),
+      tag=!c?'':vcmp(v,c)===0?'<span class="uh-tag cur">INSTALLED</span>':vcmp(v,c)>0?'<span class="uh-tag new">NEW</span>':'';
+      return '<div class="uh-row"><div class="uh-top"><span class="uh-ver">v'+esc(v)+'</span>'+tag+(rel.prerelease?'<span class="uh-tag">PRE</span>':'')+'<span class="uh-date">'+esc(new Date(rel.published_at||rel.created_at).toLocaleDateString())+'</span></div>'+
+      (n&&!/^(update|update from app|update from shared file|built from ai box|published from ai box)$/i.test(n)?'<p class="uh-note"><b>What is new</b>\n'+esc(n)+'</p>':'')+
+      '<div class="uh-act">'+(a&&(!c||vcmp(v,c)>0)?'<button type="button" class="btn" data-i="'+i+'">Download</button><span class="uh-sz">'+esc(a.name)+' · '+mb(a.size)+'</span>':(a?'<span class="uh-sz">You have the latest version.</span>':'<span class="uh-sz">No file attached to this release.</span>'))+'</div><div class="uh-bar" hidden><div></div></div></div>'}).join('')}
+  function show(force){say('');listEl.innerHTML='<div class="bk-note">Loading…</div>';
+    load(force).then(render).catch(function(e){listEl.innerHTML='';say((e&&e.message)||'Could not load updates.',true)})}
+  function save(blob,name){var u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},4000)}
+  function download(i,row){var rel=cache&&cache.list[i],a=rel&&apk(rel);if(!a||busy)return;busy=true;
+    var bar=row.querySelector('.uh-bar'),fill=bar.firstChild,b=row.querySelector('.btn');bar.hidden=false;fill.style.width='0';b.disabled=true;b.textContent='Downloading…';say('');
+    function done(ok,t,bad){busy=false;b.disabled=false;b.textContent='Download';if(!ok)bar.hidden=true;say(t,bad)}
+    fetch(a.url,{headers:{'Accept':'application/octet-stream'}}).then(function(res){if(!res.ok)throw new Error('GitHub error '+res.status);
+      var total=a.size||+res.headers.get('content-length')||0,got=0,chunks=[];
+      if(!res.body||!res.body.getReader)return res.blob();
+      var rd=res.body.getReader();function pump(){return rd.read().then(function(x){if(x.done)return new Blob(chunks,{type:'application/vnd.android.package-archive'});chunks.push(x.value);got+=x.value.length;if(total)fill.style.width=Math.min(100,got*100/total)+'%';return pump()})}return pump()})
+    .then(function(bl){fill.style.width='100%';save(bl,a.name);done(true,'Downloaded '+a.name+' ('+mb(bl.size)+'). Open it from your Downloads or the notification and tap Install.')})
+    .catch(function(){done(true,'Could not download inside the app, so it opens as a normal browser download.',true);try{window.open(a.browser_download_url,'_blank')}catch(e){}})}
+  function badge(){var r=repo();if(!r||!cur())return;load(false).then(function(l){var n=l[0]&&clean(l[0].tag_name||l[0].name);if(n&&vcmp(n,cur())>0)dot.hidden=false}).catch(function(){})}
+  btn.addEventListener('click',function(){if(!dlg.open)dlg.showModal();show(false)});
+  document.getElementById('updHistX').addEventListener('click',function(){dlg.close()});
+  document.getElementById('updHistRef').addEventListener('click',function(){show(true)});
+  listEl.addEventListener('click',function(e){var b=e.target.closest('[data-i]');if(b)download(+b.dataset.i,b.closest('.uh-row'))});
+  dlg.addEventListener('click',function(e){if(e.target===dlg)dlg.close()});
+  setTimeout(badge,4000);
+})();
+</script>
+<script id="aiboxHead">(function HEAD_CLIENT(){
+  if(window.__aiboxHead)return;window.__aiboxHead=1;
+  var C=window.APP_CONFIG||{},m=/github\.com\/([^\/\s]+\/[^\/\s]+)\//.exec(C.updateUrl||'');
+  if(!m||!C.version||C.version==='dev')return;
+  var repo=m[1],cur=String(C.version).replace(/^v/i,''),P='aiboxhead_'+repo.replace(/[^\w]/g,'_')+'_';
+  function ls(k,v){try{if(v===undefined)return localStorage.getItem(P+k)||'';if(v==='')localStorage.removeItem(P+k);else localStorage.setItem(P+k,v)}catch(e){}return ''}
+  function cmp(a,b){a=String(a).replace(/^v/i,'').split('.');b=String(b).replace(/^v/i,'').split('.');for(var i=0;i<Math.max(a.length,b.length);i++){var x=parseInt(a[i],10)||0,y=parseInt(b[i],10)||0;if(x!==y)return x>y?1:-1}return 0}
+  function el(t,css,txt){var e=document.createElement(t);if(css)e.style.cssText=css;if(txt!=null)e.textContent=txt;return e}
+  var BASE='font-family:inherit;',BTN='padding:12px 16px;border:0;border-radius:12px;font-size:1rem;font-weight:700;background:var(--accent,#ff9f1c);color:#1a1200;cursor:pointer;';
+  var BTN2='padding:12px 16px;border:1px solid currentColor;border-radius:12px;font-size:1rem;font-weight:700;background:transparent;color:inherit;cursor:pointer;';
+  var box=null,stt=null,tmr=0;
+  function openUrl(u){try{window.open(u,'_blank')}catch(e){location.href=u}}
+  function ready(f){if(document.body)f();else document.addEventListener('DOMContentLoaded',f)}
+  function st(t){if(stt)stt.textContent=t}
+  function done(tag){if(tag)ls('later',tag);clearInterval(tmr);try{if(box)box.remove()}catch(e){}box=null;stt=null}
+  function upd(){var chk=document.getElementById('updCheckBtn');
+    if(!chk){openUrl('https://github.com/'+repo+'/releases/latest');return}
+    st('Checking for the update…');chk.click();var n=0,went=0;clearInterval(tmr);
+    tmr=setInterval(function(){n++;var ins=document.getElementById('updInstallBtn'),mg=document.getElementById('updMsg');
+      if(mg&&mg.textContent)st(mg.textContent);
+      if(ins&&!went&&!ins.classList.contains('hidden')){went=1;ins.click()}
+      if(n===40&&!went)st('Could not start the update here. You can update later from Settings.');
+      if(n>600||!box)clearInterval(tmr)},500)}
+  function show(tag,notes){ready(function(){if(box)return;
+    box=el('div','position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147482000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:18px;'+BASE);
+    var card=el('div','background:var(--panel,#171e23);color:var(--text,#e7edf0);border:1px solid var(--line,#2a363e);border-radius:16px;padding:18px;max-width:420px;width:100%;max-height:85vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.5)');
+    card.appendChild(el('div','font-size:.7rem;letter-spacing:.06em;opacity:.6;margin-bottom:6px','UPDATE AVAILABLE'));
+    card.appendChild(el('h2','margin:0 0 8px;font-size:1.15rem','A new update is ready'));
+    if(notes){card.appendChild(el('div','font-size:.8rem;opacity:.7;margin-bottom:4px','What is new'));card.appendChild(el('p','margin:0 0 12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere',notes))}
+    stt=el('p','min-height:1.2em;margin:0 0 8px;font-size:.85rem;opacity:.85','');card.appendChild(stt);
+    var row=el('div','display:flex;gap:8px'),b1=el('button',BTN+'flex:1','Update now'),b2=el('button',BTN2+'flex:1','Later');
+    b1.onclick=upd;b2.onclick=function(){done(tag)};box.onclick=function(e){if(e.target===box)done(tag)};
+    row.appendChild(b1);row.appendChild(b2);card.appendChild(row);box.appendChild(card);document.body.appendChild(box)})}
+  function check(force){var au=document.getElementById('updAuto');if(au&&!au.checked)return;
+    if(!force&&Date.now()-(+ls('t')||0)<600000)return;ls('t',String(Date.now()));
+    try{fetch('https://raw.githubusercontent.com/'+repo+'/HEAD/aibox-notice.json?t='+(Date.now()/60000|0),{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(j){
+      var a=j&&j.announce;if(!a||!a.version)return;var tag=String(a.version).replace(/^v/i,'');if(cmp(tag,cur)<=0||ls('later')===tag)return;
+      show(tag,String(a.msg||'').slice(0,600))}).catch(function(){})}catch(e){}}
+  var cat=null;
+  function others(){return((cat&&cat.apps)||[]).filter(function(a){return a&&a.repo&&String(a.repo).toLowerCase()!==repo.toLowerCase()})}
+  function paintBtn(){ready(function(){var card=document.getElementById('updCard'),b=document.getElementById('aiboxMoreBtn');
+    if(!others().length){if(b)b.remove();return}
+    if(!card)return;var label='More apps from '+(cat.owner||'the owner');
+    if(!b){b=el('button','padding:10px 16px;margin:6px',label);b.id='aiboxMoreBtn';b.type='button';b.onclick=more;card.appendChild(b)}else b.textContent=label})}
+  function loadCat(){try{cat=JSON.parse(ls('cat')||'null')}catch(e){cat=null}paintBtn();
+    try{fetch('https://raw.githubusercontent.com/'+repo.split('/')[0]+'/aibox-catalog/HEAD/apps.json?t='+(Date.now()/60000|0),{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(j){if(!j||!j.apps)return;cat=j;ls('cat',JSON.stringify(j));paintBtn()}).catch(function(){})}catch(e){}}
+  function grab(a,btn,msg){btn.disabled=true;msg.textContent='Looking for the latest version…';
+    fetch('https://api.github.com/repos/'+a.repo+'/releases/latest',{headers:{'Accept':'application/vnd.github+json'}}).then(function(r){if(!r.ok)throw new Error('none');return r.json()}).then(function(j){
+      var f=(j.assets||[]).filter(function(x){return /\.apk$/i.test(x.name)})[0];if(!f)throw new Error('none');msg.textContent='Downloading '+f.name+'…';
+      return fetch(f.url,{headers:{'Accept':'application/octet-stream'}}).then(function(r){if(!r.ok)throw new Error('dl');return r.blob()}).then(function(bl){
+        var u=URL.createObjectURL(bl),x=document.createElement('a');x.href=u;x.download=f.name;document.body.appendChild(x);x.click();x.remove();setTimeout(function(){URL.revokeObjectURL(u)},4000);
+        msg.textContent='Downloaded. Open it from Downloads or the notification and tap Install.'},function(){try{window.open(f.browser_download_url,'_blank')}catch(e){}msg.textContent='Opening the download in your browser…'})})
+    .catch(function(e){msg.textContent=e&&e.message==='none'?'Not available to download yet.':'Could not download. Try again later.'}).then(function(){btn.disabled=false})}
+  function more(){ready(function(){var l=others();if(!l.length||document.getElementById('aiboxMore'))return;
+    var ov=el('div','position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147482500;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:18px;'+BASE);ov.id='aiboxMore';
+    var card=el('div','background:var(--panel,#171e23);color:var(--text,#e7edf0);border:1px solid var(--line,#2a363e);border-radius:16px;padding:16px;max-width:440px;width:100%;max-height:85vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.5)');
+    card.appendChild(el('h2','margin:0 0 10px;font-size:1.1rem','More apps from '+(cat.owner||'the owner')));
+    l.forEach(function(a){var row=el('div','border:1px solid var(--line,#2a363e);border-radius:12px;padding:10px;margin-bottom:8px');
+      row.appendChild(el('div','font-weight:700',a.name||String(a.repo).split('/')[1]));if(a.desc)row.appendChild(el('div','font-size:.8rem;opacity:.75;margin:2px 0 8px',a.desc));
+      var b=el('button',BTN+'padding:8px 14px;font-size:.85rem','Download'),msg=el('div','font-size:.78rem;opacity:.85;margin-top:6px;min-height:1em','');
+      b.onclick=function(){grab(a,b,msg)};row.appendChild(b);row.appendChild(msg);card.appendChild(row)});
+    var x=el('button',BTN2+'width:100%','Close');x.onclick=function(){ov.remove()};card.appendChild(x);ov.onclick=function(e){if(e.target===ov)ov.remove()};
+    ov.appendChild(card);document.body.appendChild(ov)})}
+  window.aiboxHead={check:function(){check(true)},more:more};
+  function start(){loadCat();setTimeout(check,2500);document.addEventListener('visibilitychange',function(){if(!document.hidden)check()})}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start()
+})();</script></body>
 </html>
