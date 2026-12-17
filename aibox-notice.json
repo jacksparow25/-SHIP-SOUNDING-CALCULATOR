@@ -1,8 +1,4 @@
 {
  "v": 2,
- "announce": {
-  "version": "1.0.10",
-  "msg": "• Update from AI box",
-  "at": "2026-12-17T07:50:52.559Z"
- }
+ "announce": null
 }
