@@ -1,4 +1,8 @@
 {
  "v": 2,
- "announce": null
+ "announce": {
+  "version": "1.0.11",
+  "msg": "• ⚡ Faster and smoother\n• 🐞 Bug fixes and stability",
+  "at": "2026-12-18T09:57:49.135Z"
+ }
 }
